@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import os
 import shutil
 from collections.abc import Iterator
@@ -12,17 +13,25 @@ import numpy as np
 from onnxruntime import InferenceSession
 from tokenizers import Tokenizer
 
-from local_bookshelf.database import Database
-from local_bookshelf.log import logger
+from local_bookshelf.books.database import Database
+
+logger = logging.getLogger(__name__)
 
 _MODEL = "Xenova/multilingual-e5-small"
 _REVISION = "761b726dd34fb83930e26aab4e9ac3899aa1fa78"
 _CACHE_PREFIX = f"{_MODEL}@{_REVISION}:q8:mean:v1"
-_MODEL_DIRECTORY = Path(__file__).resolve().parents[2] / "data" / "models"
+_MODEL_DIRECTORY = Path(__file__).resolve().parents[3] / "data" / "models"
+_MODEL_DOWNLOAD_TIMEOUT_SECONDS = 60
+_CHUNK_SIZE_TOKENS = 384
+_CHUNK_OVERLAP_TOKENS = 64
+_MODEL_MAX_INPUT_TOKENS = 512
+_EMBEDDING_DIMENSIONS = 384
+_MIN_COSINE_SIMILARITY = -1.0
 
 
 def _model_file(directory: Path, name: str) -> Path:
     path = directory / name
+
     if path.is_file():
         return path
 
@@ -33,7 +42,9 @@ def _model_file(directory: Path, name: str) -> Path:
     with NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
         temporary_path = Path(temporary.name)
         try:
-            with urlopen(url, timeout=60) as response:
+            with urlopen(
+                url, timeout=_MODEL_DOWNLOAD_TIMEOUT_SECONDS
+            ) as response:
                 shutil.copyfileobj(response, temporary)
             temporary.close()
             os.replace(temporary_path, path)
@@ -79,18 +90,22 @@ class Embedder:
         self._load()
         tokens = self._tokenizer.encode(text, add_special_tokens=False).ids
 
-        for start in range(0, len(tokens), 320):
+        chunk_step = _CHUNK_SIZE_TOKENS - _CHUNK_OVERLAP_TOKENS
+        for start in range(0, len(tokens), chunk_step):
+            end = start + _CHUNK_SIZE_TOKENS
             yield self._tokenizer.decode(
-                tokens[start : start + 384], skip_special_tokens=True
+                tokens[start:end], skip_special_tokens=True
             )
-            if start + 384 >= len(tokens):
+            if end >= len(tokens):
                 break
 
     def embed(self, text: str) -> list[float]:
         session = self._load()
         token_ids = self._tokenizer.encode(text).ids
-        if len(token_ids) > 512:
-            token_ids = token_ids[:511] + token_ids[-1:]
+
+        if len(token_ids) > _MODEL_MAX_INPUT_TOKENS:
+            final_token = token_ids[-1:]
+            token_ids = token_ids[: _MODEL_MAX_INPUT_TOKENS - 1] + final_token
 
         inputs = {
             "input_ids": np.array([token_ids], dtype=np.int64),
@@ -105,7 +120,7 @@ class Embedder:
         vector = hidden_states[0].mean(axis=0)
         vector_norm = np.linalg.norm(vector)
         if (
-            vector.shape != (384,)
+            vector.shape != (_EMBEDDING_DIMENSIONS,)
             or not np.isfinite(vector_norm)
             or not vector_norm
         ):
@@ -125,6 +140,7 @@ def keyword_books(
         book_text = normalize("NFKC", book_text).casefold()
         if all(term in book_text for term in terms):
             matches.append(book)
+
     return matches
 
 
@@ -144,7 +160,7 @@ def rank_books(
     computed = 0
 
     for book in books:
-        score = -1.0
+        score = _MIN_COSINE_SIMILARITY
         book_text = f"{book['title']}\n{book['metadataText']}"
         for text in embedder.chunks(book_text):
             cache_key = hashlib.sha256(

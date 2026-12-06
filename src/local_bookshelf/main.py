@@ -1,42 +1,57 @@
-from flask import Flask, abort, request
+import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from pathlib import Path
 
-from local_bookshelf.books import books_blueprint
-from local_bookshelf.database import Database
-from local_bookshelf.log import configure_logging, logger
-from local_bookshelf.search import Embedder
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from local_bookshelf.books.database import Database
+from local_bookshelf.books.http_errors import handle_book_error
+from local_bookshelf.books.routes import api_router, page_router
+from local_bookshelf.books.search import Embedder
+from local_bookshelf.books.service import BookError
+from local_bookshelf.middleware import check_origin
 
 
-def create_app() -> Flask:
-    configure_logging()
+def _configure_logging() -> None:
+    logger = logging.getLogger("local_bookshelf")
+    logger.setLevel(logging.INFO)
+    if not logger.hasHandlers():
+        logger.addHandler(logging.StreamHandler())
 
-    logger.info("App starting")
-    app = Flask(__name__)
-    app.config["TRUSTED_HOSTS"] = ["127.0.0.1", "localhost", "[::1]"]
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    _configure_logging()
 
     database = Database()
     database.initialize()
-    app.extensions["bookshelf_db"] = database
-    app.extensions["bookshelf_embedder"] = Embedder()
-    logger.info("Semantic search ready")
+    app.state.database = database
+    app.state.embedder = Embedder()
 
-    app.before_request(_check_origin)
+    yield
 
-    app.register_blueprint(books_blueprint)
-    logger.info("Blueprint registered")
 
-    logger.info("App ready")
+def create_app() -> FastAPI:
+    app = FastAPI(lifespan=_lifespan)
+
+    app.add_exception_handler(BookError, handle_book_error)
+
+    app.include_router(api_router)
+    app.include_router(page_router)
+
+    app.mount(
+        "/static",
+        StaticFiles(directory=Path(__file__).parent / "static"),
+        name="static",
+    )
+
+    app.add_middleware(BaseHTTPMiddleware, dispatch=check_origin)
+    app.add_middleware(
+        TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"]
+    )
+
     return app
-
-
-def _check_origin() -> None:
-    if request.method != "POST":
-        return
-
-    if request.headers.get("Sec-Fetch-Site") == "cross-site":
-        logger.warning("Cross-site POST blocked")
-        abort(403)
-
-    origin = request.headers.get("Origin")
-    if origin and origin != request.host_url.rstrip("/"):
-        logger.warning("POST origin mismatch")
-        abort(403)

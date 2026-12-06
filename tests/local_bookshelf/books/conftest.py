@@ -4,16 +4,17 @@ from pathlib import Path
 import pytest
 from pytest_mock import MockerFixture
 
-from local_bookshelf.database import Database
-from local_bookshelf.isbn import NAMESPACES, parse_isbn_response
+from local_bookshelf.books.database import Database
+from local_bookshelf.books.ndl import NAMESPACES, parse_isbn_response
 
 
 @pytest.fixture
 def database(tmp_path: Path, mocker: MockerFixture) -> Database:
     mocker.patch(
-        "local_bookshelf.database._DATABASE_PATH",
+        "local_bookshelf.books.database._DATABASE_PATH",
         new=tmp_path / "bookshelf.sqlite",
     )
+
     database = Database()
     database.initialize()
     return database
@@ -36,6 +37,7 @@ def bibliographic_record() -> Callable[..., dict[str, str]]:
           </rdf:RDF>
         </recordData></record></records></response>
         """
+
         book = parse_isbn_response(xml, isbn)
         assert book is not None
         return book
