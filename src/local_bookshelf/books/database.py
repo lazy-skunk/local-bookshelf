@@ -1,13 +1,15 @@
 import json
+import logging
 import sqlite3
 from collections.abc import Generator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from local_bookshelf.isbn import parse_isbn_response, publication_order
-from local_bookshelf.log import logger
+from local_bookshelf.books.ndl import parse_isbn_response
 
-_DATABASE_PATH = Path(__file__).resolve().parents[2] / "data/bookshelf.sqlite"
+logger = logging.getLogger(__name__)
+
+_DATABASE_PATH = Path(__file__).resolve().parents[3] / "data/bookshelf.sqlite"
 
 
 class Database:
@@ -17,6 +19,7 @@ class Database:
     def initialize(self) -> None:
         logger.info(f"Opening DB: {self._path}")
         self._path.parent.mkdir(parents=True, exist_ok=True)
+
         with self._connect() as connection:
             connection.executescript(
                 """
@@ -48,13 +51,21 @@ class Database:
 
         books = [Database._parse_book(row) for row in rows]
         logger.info(f"Books loaded: {len(books)}")
-        return sorted(books, key=publication_order, reverse=True)
+        return books
+
+    def contains_book(self, isbn: str) -> bool:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM books WHERE isbn = ?", (isbn,)
+            ).fetchone()
+        return row is not None
 
     def book(self, isbn: str) -> dict[str, str] | None:
         with self._connect() as connection:
             row = connection.execute(
                 "SELECT isbn, sourceXml FROM books WHERE isbn = ?", (isbn,)
             ).fetchone()
+
         if row is None:
             logger.warning("Book missing")
             return None
@@ -94,6 +105,7 @@ class Database:
             deleted_count = connection.execute(
                 "DELETE FROM books WHERE isbn = ?", (isbn,)
             ).rowcount
+
         logger.info(f"Books deleted: {deleted_count}")
 
     def embedding(self, key: str) -> list[float] | None:
@@ -101,6 +113,7 @@ class Database:
             row = connection.execute(
                 "SELECT vector FROM embeddings WHERE key = ?", (key,)
             ).fetchone()
+
         return json.loads(row["vector"]) if row else None
 
     def save_embedding(self, key: str, vector: list[float]) -> None:

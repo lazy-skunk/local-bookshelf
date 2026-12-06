@@ -1,3 +1,6 @@
+const SEARCH_DEBOUNCE_MS = 500;
+const SERVICE_UNAVAILABLE = 503;
+
 const searchForm = document.querySelector("#book-search");
 const queryInput = searchForm.elements.namedItem("query");
 const searchMode = searchForm.elements.namedItem("search_mode");
@@ -36,7 +39,9 @@ async function search() {
     if (requestController.signal.aborted) return;
 
     const updatedResults = responseDocument.querySelector("#search-results");
-    if (!updatedResults || (!response.ok && response.status !== 503)) {
+    const canRenderResponse =
+      response.ok || response.status === SERVICE_UNAVAILABLE;
+    if (!updatedResults || !canRenderResponse) {
       throw new Error("Search results unavailable");
     }
 
@@ -58,7 +63,7 @@ async function search() {
 
 function scheduleSearch() {
   cancelSearch();
-  if (!isComposing) searchTimer = setTimeout(search, 500);
+  if (!isComposing) searchTimer = setTimeout(search, SEARCH_DEBOUNCE_MS);
 }
 
 queryInput.addEventListener("compositionstart", () => {
