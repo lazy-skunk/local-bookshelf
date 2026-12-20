@@ -14,6 +14,13 @@ updates:
       time: "00:00"
       timezone: "Asia/Tokyo"
 
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "00:00"
+      timezone: "Asia/Tokyo"
+
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
