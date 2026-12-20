@@ -1,42 +1,82 @@
-from flask import Flask, abort, request
+import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from pathlib import Path
 
-from local_bookshelf.books import books_blueprint
-from local_bookshelf.database import Database
-from local_bookshelf.log import configure_logging, logger
-from local_bookshelf.search import Embedder
+import httpx
+from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from local_bookshelf.core.config import Settings
+from local_bookshelf.core.logging import configure_logging
+from local_bookshelf.domain.exceptions import BookError
+from local_bookshelf.infrastructure.database import Database
+from local_bookshelf.infrastructure.embedder import Embedder
+from local_bookshelf.infrastructure.ndl.client import NdlClient
+from local_bookshelf.presentation.api import api_router
+from local_bookshelf.presentation.handlers import (
+    handle_book_error,
+    handle_validation_error,
+)
+from local_bookshelf.presentation.pages import page_router
+from local_bookshelf.presentation.security import check_origin
+
+_logger = logging.getLogger(__name__)
+
+_NDL_CONNECT_TIMEOUT_SECONDS = 5
+_NDL_TIMEOUT_SECONDS = 15
+_NDL_MAX_ATTEMPTS = 3
+_NDL_RETRY_DELAY_SECONDS = 5
 
 
-def create_app() -> Flask:
-    configure_logging()
+def create_app() -> FastAPI:
+    settings = Settings()
 
-    logger.info("App starting")
-    app = Flask(__name__)
-    app.config["TRUSTED_HOSTS"] = ["127.0.0.1", "localhost", "[::1]"]
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        configure_logging(settings.log_level)
+        _logger.info("Starting bookshelf")
 
-    database = Database()
-    database.initialize()
-    app.extensions["bookshelf_db"] = database
-    app.extensions["bookshelf_embedder"] = Embedder()
-    logger.info("Semantic search ready")
+        database = Database(settings)
+        database.initialize()
+        app.state.settings = settings
+        app.state.database = database
+        app.state.embedder = Embedder(settings.model_directory)
 
-    app.before_request(_check_origin)
+        timeout = httpx.Timeout(
+            _NDL_TIMEOUT_SECONDS,
+            connect=_NDL_CONNECT_TIMEOUT_SECONDS,
+        )
+        with httpx.Client(timeout=timeout) as client:
+            app.state.ndl_client = NdlClient(
+                client,
+                max_attempts=_NDL_MAX_ATTEMPTS,
+                retry_delay=_NDL_RETRY_DELAY_SECONDS,
+            )
+            _logger.info("Bookshelf ready")
+            yield
+        _logger.info("Bookshelf stopped")
 
-    app.register_blueprint(books_blueprint)
-    logger.info("Blueprint registered")
+    app = FastAPI(lifespan=lifespan)
 
-    logger.info("App ready")
+    app.add_exception_handler(RequestValidationError, handle_validation_error)
+    app.add_exception_handler(BookError, handle_book_error)
+
+    app.include_router(api_router)
+    app.include_router(page_router)
+
+    app.mount(
+        "/static",
+        StaticFiles(directory=Path(__file__).parent / "static"),
+        name="static",
+    )
+
+    app.add_middleware(BaseHTTPMiddleware, dispatch=check_origin)
+    app.add_middleware(
+        TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts
+    )
+
     return app
-
-
-def _check_origin() -> None:
-    if request.method != "POST":
-        return
-
-    if request.headers.get("Sec-Fetch-Site") == "cross-site":
-        logger.warning("Cross-site POST blocked")
-        abort(403)
-
-    origin = request.headers.get("Origin")
-    if origin and origin != request.host_url.rstrip("/"):
-        logger.warning("POST origin mismatch")
-        abort(403)
