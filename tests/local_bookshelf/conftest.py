@@ -23,7 +23,9 @@ from local_bookshelf.presentation.dependencies import _get_embedder
 def embedding_cache(mocker: MockerFixture) -> MagicMock:
     vectors: dict[str, list[float]] = {}
     cache = mocker.create_autospec(EmbeddingRepository, instance=True)
-    cache.embedding.side_effect = vectors.get
+    cache.embeddings.side_effect = lambda keys: {
+        key: vectors[key] for key in keys if key in vectors
+    }
     cache.save_embedding.side_effect = vectors.__setitem__
     return cache
 

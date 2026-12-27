@@ -46,11 +46,11 @@ class SearchService:
         query = query.strip()
         mode = search_mode if query else "list"
         _logger.info(f"Book search started (mode={mode})")
-        books = sorted(
-            self._repository.books(),
-            key=attrgetter("publication_order"),
-            reverse=True,
-        )
+        books = self._repository.books()
+        if query and search_mode == "keyword":
+            terms = normalize("NFKC", query).casefold().split()
+            books = [book for book in books if book.matches(terms)]
+        books.sort(key=attrgetter("publication_order"), reverse=True)
         ranked: Sequence[tuple[Book, float | None]]
         if query and search_mode == "semantic":
             try:
@@ -67,8 +67,6 @@ class SearchService:
                     "モデルの取得や実行環境を確認してください。",
                 ) from error
         else:
-            if query:
-                books = _keyword_books(query, books)
             ranked = [(book, None) for book in books]
 
         summaries = []
@@ -95,35 +93,27 @@ class SearchService:
             _logger.exception("Embedding deferred until next search")
 
 
-def _keyword_books(query: str, books: list[Book]) -> list[Book]:
-    terms = normalize("NFKC", query).casefold().split()
-
-    matches = []
-    for book in books:
-        book_text = f"{book.isbn}\n{book.title}\n{book.metadata_text}"
-        book_text = normalize("NFKC", book_text).casefold()
-        if all(term in book_text for term in terms):
-            matches.append(book)
-
-    return matches
-
-
 def _book_vectors(
     book: Book, cache: EmbeddingRepository, embedder: Embedder
 ) -> list[list[float]]:
-    vectors = []
-    generated = 0
+    documents: dict[str, str] = {}
+    keys = []
     for text in embedder.chunks(f"{book.title}\n{book.metadata_text}"):
         document = f"検索文書: {text}"
         key = hashlib.sha256(
             f"{CACHE_PREFIX}\n{document}".encode()
         ).hexdigest()
-        vector = cache.embedding(key)
-        if vector is None:
-            vector = embedder.embed(document)
-            cache.save_embedding(key, vector)
+        keys.append(key)
+        documents[key] = document
+
+    cached = cache.embeddings(list(documents))
+    generated = 0
+    for key, document in documents.items():
+        if key not in cached:
+            cached[key] = embedder.embed(document)
+            cache.save_embedding(key, cached[key])
             generated += 1
-        vectors.append(vector)
+    vectors = [cached[key] for key in keys]
     _logger.debug(
         f"Book embeddings (cached={len(vectors) - generated}, "
         f"generated={generated})"

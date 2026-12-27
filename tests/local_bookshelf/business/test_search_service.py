@@ -7,7 +7,6 @@ from pytest_mock import MockerFixture
 
 from local_bookshelf.business.search_service import (
     SearchService,
-    _keyword_books,
     _rank_books,
 )
 from local_bookshelf.domain.exceptions import (
@@ -57,6 +56,9 @@ def test_cache_failure_defers_preparation_and_reports_search_error(
 )
 def test_keyword_books_requires_all_normalized_terms(
     bibliographic_record: Callable[..., Book],
+    repository: MagicMock,
+    embedder: MagicMock,
+    embedding_cache: MagicMock,
     query: str,
     expected_indices: list[int],
 ) -> None:
@@ -64,11 +66,14 @@ def test_keyword_books_requires_all_normalized_terms(
         bibliographic_record("9780804429573", "設計"),
         bibliographic_record(title="ＡＢＣ設計"),
     ]
-    expected = [books[index] for index in expected_indices]
-
-    matches = _keyword_books(query, books)
-
-    assert matches == expected
+    for book in books:
+        repository.save(book)
+    results = SearchService(repository, embedder, embedding_cache).search(
+        query
+    )
+    assert [b.isbn for b in results] == [
+        books[i].isbn for i in expected_indices
+    ]
 
 
 @pytest.fixture
@@ -110,3 +115,15 @@ def test_rank_books_orders_by_similarity_and_reuses_embeddings(
         == expected
     )
     embedder.embed.assert_called_once_with("検索クエリ: 設計")
+
+
+def test_batch_reads_distinct_chunks_once(
+    embedding_cache: MagicMock,
+    ranked_books: list[Book],
+    embedder: MagicMock,
+) -> None:
+    embedder.chunks.side_effect = lambda _: iter(("a", "b", "a"))
+    _rank_books("query", ranked_books[:1], embedding_cache, embedder)
+    embedding_cache.embeddings.assert_called_once()
+    assert len(embedding_cache.embeddings.call_args.args[0]) == 2
+    assert embedding_cache.save_embedding.call_count == 2
