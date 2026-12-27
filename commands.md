@@ -21,5 +21,14 @@ pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --single-tr
 
 ```bash
 git remote -v
-git remote set-url origin https://USERNAME@github.com/USERNAME/REPOSITORY.git
+git remote set-url origin https://lazy-skunk@github.com/lazy-skunk/local-bookshelf.git
+```
+
+## GitHub
+
+```bash
+gh repo edit --delete-branch-on-merge --enable-auto-merge
+gh ruleset list
+gh api -X POST repos/lazy-skunk/local-bookshelf/rulesets --input .github/protect-main.json
+gh api -X PUT repos/lazy-skunk/local-bookshelf/rulesets/28285637 --input .github/protect-main.json
 ```
