@@ -46,11 +46,11 @@ class SearchService:
         query = query.strip()
         mode = search_mode if query else "list"
         _logger.info(f"Book search started (mode={mode})")
-        books = sorted(
-            self._repository.books(),
-            key=attrgetter("publication_order"),
-            reverse=True,
-        )
+        books = self._repository.books()
+        if query and search_mode == "keyword":
+            terms = normalize("NFKC", query).casefold().split()
+            books = [book for book in books if book.matches(terms)]
+        books.sort(key=attrgetter("publication_order"), reverse=True)
         ranked: Sequence[tuple[Book, float | None]]
         if query and search_mode == "semantic":
             try:
@@ -67,8 +67,6 @@ class SearchService:
                     "モデルの取得や実行環境を確認してください。",
                 ) from error
         else:
-            if query:
-                books = _keyword_books(query, books)
             ranked = [(book, None) for book in books]
 
         summaries = []
@@ -93,19 +91,6 @@ class SearchService:
             _logger.info(f"Book embeddings ready (chunks={len(vectors)})")
         except EmbeddingError, EmbeddingCacheError:
             _logger.exception("Embedding deferred until next search")
-
-
-def _keyword_books(query: str, books: list[Book]) -> list[Book]:
-    terms = normalize("NFKC", query).casefold().split()
-
-    matches = []
-    for book in books:
-        book_text = f"{book.isbn}\n{book.title}\n{book.metadata_text}"
-        book_text = normalize("NFKC", book_text).casefold()
-        if all(term in book_text for term in terms):
-            matches.append(book)
-
-    return matches
 
 
 def _book_vectors(

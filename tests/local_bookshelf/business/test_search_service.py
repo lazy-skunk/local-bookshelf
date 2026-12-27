@@ -7,7 +7,6 @@ from pytest_mock import MockerFixture
 
 from local_bookshelf.business.search_service import (
     SearchService,
-    _keyword_books,
     _rank_books,
 )
 from local_bookshelf.domain.exceptions import (
@@ -57,6 +56,9 @@ def test_cache_failure_defers_preparation_and_reports_search_error(
 )
 def test_keyword_books_requires_all_normalized_terms(
     bibliographic_record: Callable[..., Book],
+    repository: MagicMock,
+    embedder: MagicMock,
+    embedding_cache: MagicMock,
     query: str,
     expected_indices: list[int],
 ) -> None:
@@ -64,11 +66,14 @@ def test_keyword_books_requires_all_normalized_terms(
         bibliographic_record("9780804429573", "設計"),
         bibliographic_record(title="ＡＢＣ設計"),
     ]
-    expected = [books[index] for index in expected_indices]
-
-    matches = _keyword_books(query, books)
-
-    assert matches == expected
+    for book in books:
+        repository.save(book)
+    results = SearchService(repository, embedder, embedding_cache).search(
+        query
+    )
+    assert [b.isbn for b in results] == [
+        books[i].isbn for i in expected_indices
+    ]
 
 
 @pytest.fixture

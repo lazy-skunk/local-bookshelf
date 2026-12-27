@@ -38,6 +38,11 @@ class Book:
     metadata_text: str
     publication_order: tuple[int, int] = field(init=False, repr=False)
 
+    def matches(self, terms: list[str]) -> bool:
+        text = f"{self.isbn}\n{self.title}\n{self.metadata_text}"
+        normalized = normalize("NFKC", text).casefold()
+        return all(term in normalized for term in terms)
+
     def __post_init__(self) -> None:
         object.__setattr__(
             self,
