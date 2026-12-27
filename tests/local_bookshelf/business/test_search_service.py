@@ -115,3 +115,15 @@ def test_rank_books_orders_by_similarity_and_reuses_embeddings(
         == expected
     )
     embedder.embed.assert_called_once_with("検索クエリ: 設計")
+
+
+def test_batch_reads_distinct_chunks_once(
+    embedding_cache: MagicMock,
+    ranked_books: list[Book],
+    embedder: MagicMock,
+) -> None:
+    embedder.chunks.side_effect = lambda _: iter(("a", "b", "a"))
+    _rank_books("query", ranked_books[:1], embedding_cache, embedder)
+    embedding_cache.embeddings.assert_called_once()
+    assert len(embedding_cache.embeddings.call_args.args[0]) == 2
+    assert embedding_cache.save_embedding.call_count == 2

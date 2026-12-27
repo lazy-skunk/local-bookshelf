@@ -98,13 +98,15 @@ class EmbeddingRepository:
         except psycopg.Error as error:
             raise EmbeddingCacheError from error
 
-    def embedding(self, key: str) -> list[float] | None:
+    def embeddings(self, keys: list[str]) -> dict[str, list[float]]:
+        if not keys:
+            return {}
         with self._connect() as connection:
-            row = connection.execute(
-                "SELECT vector FROM embeddings WHERE key = %s", (key,)
-            ).fetchone()
-
-        return row["vector"] if row else None
+            rows = connection.execute(
+                "SELECT key, vector FROM embeddings WHERE key = ANY(%s)",
+                (keys,),
+            ).fetchall()
+        return {row["key"]: row["vector"] for row in rows}
 
     def save_embedding(self, key: str, vector: list[float]) -> None:
         with self._connect() as connection:

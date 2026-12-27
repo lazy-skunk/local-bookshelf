@@ -96,19 +96,24 @@ class SearchService:
 def _book_vectors(
     book: Book, cache: EmbeddingRepository, embedder: Embedder
 ) -> list[list[float]]:
-    vectors = []
-    generated = 0
+    documents: dict[str, str] = {}
+    keys = []
     for text in embedder.chunks(f"{book.title}\n{book.metadata_text}"):
         document = f"検索文書: {text}"
         key = hashlib.sha256(
             f"{CACHE_PREFIX}\n{document}".encode()
         ).hexdigest()
-        vector = cache.embedding(key)
-        if vector is None:
-            vector = embedder.embed(document)
-            cache.save_embedding(key, vector)
+        keys.append(key)
+        documents[key] = document
+
+    cached = cache.embeddings(list(documents))
+    generated = 0
+    for key, document in documents.items():
+        if key not in cached:
+            cached[key] = embedder.embed(document)
+            cache.save_embedding(key, cached[key])
             generated += 1
-        vectors.append(vector)
+    vectors = [cached[key] for key in keys]
     _logger.debug(
         f"Book embeddings (cached={len(vectors) - generated}, "
         f"generated={generated})"
